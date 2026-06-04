@@ -26,6 +26,7 @@ export default async function pMap(
 		let isRejected = false;
 		let isResolved = false;
 		let isIterableDone = false;
+		let isStopped = false;
 		let resolvingCount = 0;
 		let currentIndex = 0;
 		const iterator = iterable[Symbol.iterator] === undefined ? iterable[Symbol.asyncIterator]() : iterable[Symbol.iterator]();
@@ -50,6 +51,37 @@ export default async function pMap(
 			cleanup();
 		};
 
+		const finalize = () => {
+			if (isResolved) {
+				return;
+			}
+
+			if (!stopOnError && errors.length > 0) {
+				reject(new AggregateError(errors)); // eslint-disable-line unicorn/error-message
+				return;
+			}
+
+			isResolved = true;
+
+			if (skippedIndexesMap.size === 0) {
+				resolve(result);
+				return;
+			}
+
+			const pureResult = [];
+
+			// Support multiple `pMapSkip`'s.
+			for (const [index, value] of result.entries()) {
+				if (skippedIndexesMap.get(index) === pMapSkip) {
+					continue;
+				}
+
+				pureResult.push(value);
+			}
+
+			resolve(pureResult);
+		};
+
 		if (signal) {
 			if (signal.aborted) {
 				reject(signal.reason);
@@ -59,11 +91,15 @@ export default async function pMap(
 		}
 
 		const next = async () => {
-			if (isResolved) {
+			if (isResolved || isStopped) {
 				return;
 			}
 
 			const nextItem = await iterator.next();
+
+			if (isStopped) {
+				return;
+			}
 
 			const index = currentIndex;
 			currentIndex++;
@@ -77,31 +113,8 @@ export default async function pMap(
 			if (nextItem.done) {
 				isIterableDone = true;
 
-				if (resolvingCount === 0 && !isResolved) {
-					if (!stopOnError && errors.length > 0) {
-						reject(new AggregateError(errors)); // eslint-disable-line unicorn/error-message
-						return;
-					}
-
-					isResolved = true;
-
-					if (skippedIndexesMap.size === 0) {
-						resolve(result);
-						return;
-					}
-
-					const pureResult = [];
-
-					// Support multiple `pMapSkip`'s.
-					for (const [index, value] of result.entries()) {
-						if (skippedIndexesMap.get(index) === pMapSkip) {
-							continue;
-						}
-
-						pureResult.push(value);
-					}
-
-					resolve(pureResult);
+				if (resolvingCount === 0) {
+					finalize();
 				}
 
 				return;
@@ -119,6 +132,18 @@ export default async function pMap(
 					}
 
 					const value = await mapper(element, index);
+
+					if (value === pMapStop) {
+						isStopped = true;
+						skippedIndexesMap.set(index, pMapSkip);
+						resolvingCount--;
+
+						if (resolvingCount === 0) {
+							finalize();
+						}
+
+						return;
+					}
 
 					// Use Map to stage the index of the element.
 					if (value === pMapSkip) {
@@ -166,7 +191,7 @@ export default async function pMap(
 					break;
 				}
 
-				if (isIterableDone || isRejected) {
+				if (isIterableDone || isRejected || isStopped) {
 					break;
 				}
 			}
@@ -238,6 +263,16 @@ export function pMapIterable(
 							}
 						}
 
+						if (returnValue === pMapStop) {
+							isDone = true;
+
+							for (const promise of promises) {
+								promise.catch(() => {});
+							}
+
+							return {done: false, value: pMapStop};
+						}
+
 						// Spawn if still below backpressure limit and just dropped below concurrency limit
 						trySpawn();
 
@@ -274,6 +309,10 @@ export function pMapIterable(
 					continue;
 				}
 
+				if (value === pMapStop) {
+					return;
+				}
+
 				yield value;
 			}
 		},
@@ -281,3 +320,4 @@ export function pMapIterable(
 }
 
 export const pMapSkip = Symbol('skip');
+export const pMapStop = Symbol('stop');

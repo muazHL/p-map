@@ -159,6 +159,29 @@ console.log(result);
 //=> ['https://sindresorhus.com/', 'https://avajs.dev/', 'https://github.com/']
 ```
 
+### pMapStop
+
+Return this value from a `mapper` function to stop iteration early. The return value of the mapper that returns `pMapStop` is not included in the result. Any already-started mappers will continue to run until they resolve or reject.
+
+```js
+import pMap, {pMapStop} from 'p-map';
+
+const input = [1, 2, 3, 4, 5];
+
+const mapper = async value => {
+	if (value === 3) {
+		return pMapStop;
+	}
+
+	return value;
+};
+
+const result = await pMap(input, mapper, {concurrency: 1});
+
+console.log(result);
+//=> [1, 2]
+```
+
 ## Recipes
 
 ### Rate limiting

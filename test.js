@@ -3,7 +3,7 @@ import delay from 'delay';
 import timeSpan from 'time-span';
 import randomInt from 'random-int';
 import assertInRange from './assert-in-range.js';
-import pMap, {pMapIterable, pMapSkip} from './index.js';
+import pMap, {pMapIterable, pMapSkip, pMapStop} from './index.js';
 
 const sharedInput = [
 	[async () => 10, 300],
@@ -660,4 +660,138 @@ test('pMapIterable - pMapSkip', async t => {
 		pMapSkip,
 		2,
 	], async value => value)), [1, 2]);
+});
+
+test('pMapStop', async t => {
+	t.deepEqual(await pMap([
+		1,
+		2,
+		3,
+		4,
+		5,
+	], async value => {
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 1}), [1, 2]);
+});
+
+test('pMapStop - concurrency', async t => {
+	const mappedValues = [];
+
+	const result = await pMap([
+		[1, 100],
+		[2, 50],
+		[3, 200],
+		[4, 10],
+		[5, 10],
+	], async ([value, ms]) => {
+		await delay(ms);
+		mappedValues.push(value);
+
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 2});
+
+	// With concurrency 2 on a sync iterable, items 1-4 are consumed from
+	// the iterator before any mapper completes. Items 4 and 5 are mapped
+	// because they were already in flight when item 3 returned pMapStop.
+	await delay(400);
+	t.deepEqual(mappedValues, [2, 1, 4, 5, 3]);
+	t.deepEqual(result, [1, 2, 4, 5]);
+});
+
+test('pMapStop - async iterator', async t => {
+	t.deepEqual(await pMap(new AsyncTestData([
+		1,
+		2,
+		3,
+		4,
+		5,
+	]), async value => {
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 1}), [1, 2]);
+});
+
+test('pMapStop - at start', async t => {
+	t.deepEqual(await pMap([
+		1,
+		2,
+		3,
+	], async value => {
+		if (value === 1) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 1}), []);
+});
+
+test('pMapStop - with pMapSkip', async t => {
+	t.deepEqual(await pMap([
+		1,
+		pMapSkip,
+		2,
+		3,
+		4,
+	], async value => {
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 1}), [1, 2]);
+});
+
+test('pMapIterable - pMapStop', async t => {
+	t.deepEqual(await collectAsyncIterable(pMapIterable([
+		1,
+		2,
+		3,
+		4,
+		5,
+	], async value => {
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 1})), [1, 2]);
+});
+
+test('pMapIterable - pMapStop - concurrency', async t => {
+	const mappedValues = [];
+
+	const result = await collectAsyncIterable(pMapIterable([
+		[1, 100],
+		[2, 50],
+		[3, 200],
+		[4, 10],
+		[5, 10],
+	], async ([value, ms]) => {
+		await delay(ms);
+		mappedValues.push(value);
+
+		if (value === 3) {
+			return pMapStop;
+		}
+
+		return value;
+	}, {concurrency: 2}));
+
+	// With concurrency 2 and backpressure 2, items 1-4 are mapped.
+	// Item 5 is not started because backpressure is reached when item 4
+	// completes and tries to spawn the next one.
+	await delay(400);
+	t.deepEqual(mappedValues, [2, 1, 4, 3]);
+	t.deepEqual(result, [1, 2]);
 });

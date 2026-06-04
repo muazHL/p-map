@@ -66,7 +66,7 @@ Function which is called for every item in `input`. Expected to return a `Promis
 export type Mapper<Element = any, NewElement = unknown> = (
 	element: Element,
 	index: number
-) => MaybePromise<NewElement | typeof pMapSkip>;
+) => MaybePromise<NewElement | typeof pMapSkip | typeof pMapStop>;
 
 /**
 @param input - Synchronous or asynchronous iterable that is iterated over concurrently, calling the `mapper` function for each element. Each iterated item is `await`'d before the `mapper` is invoked so the iterable may return a `Promise` that resolves to an item. Asynchronous iterables (different from synchronous iterables that return `Promise` that resolves to an item) can be used when the next item may not be ready without waiting for an asynchronous process to complete and/or the end of the iterable may be reached after the asynchronous process completes. For example, reading from a remote queue when the queue has reached empty, or reading lines from a stream.
@@ -153,3 +153,28 @@ console.log(result);
 ```
 */
 export const pMapSkip: unique symbol;
+
+/**
+Return this value from a `mapper` function to stop iteration early. The return value of the mapper that returns `pMapStop` is not included in the result. Any already-started mappers will continue to run until they resolve or reject.
+
+@example
+```
+import pMap, {pMapStop} from 'p-map';
+
+const input = [1, 2, 3, 4, 5];
+
+const mapper = async value => {
+	if (value === 3) {
+		return pMapStop;
+	}
+
+	return value;
+};
+
+const result = await pMap(input, mapper, {concurrency: 1});
+
+console.log(result);
+//=> [1, 2]
+```
+*/
+export const pMapStop: unique symbol;
